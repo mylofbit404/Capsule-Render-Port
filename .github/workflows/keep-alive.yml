@@ -1,0 +1,58 @@
+name: Keep Alive
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    name: Ping deployed generators
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check deployment health
+        env:
+          KEEP_ALIVE_URLS: ${{ vars.KEEP_ALIVE_URLS }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${KEEP_ALIVE_URLS:-}" ]; then
+            echo "::notice::KEEP_ALIVE_URLS is not set. Add one or more deployment URLs as a repository variable."
+            exit 0
+          fi
+
+          command -v curl >/dev/null
+          command -v sed >/dev/null
+          command -v tr >/dev/null
+
+          failed=0
+          while IFS= read -r raw_url; do
+            url="$(printf '%s' "$raw_url" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$url" ] && continue
+
+            case "$url" in
+              http://*|https://*) ;;
+              *)
+                echo "::error::Invalid deployment URL: $url"
+                failed=1
+                continue
+                ;;
+            esac
+
+            base="${url%/}"
+            echo "Checking ${base}/api/health"
+            if ! curl --fail --silent --show-error --max-time 20 \
+              "${base}/api/health" > /dev/null; then
+              echo "::warning::Health check failed for ${base}"
+              failed=1
+            fi
+          done < <(printf '%s\n' "$KEEP_ALIVE_URLS" | tr ',' '\n')
+
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+        shell: bash
